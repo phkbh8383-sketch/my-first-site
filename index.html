@@ -50,7 +50,13 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 </style></head><body>
 <div class="wrap">
 <h1>잠수니</h1>
-
+<section id="login" class="card">
+  <b>로그인</b>
+  <p class="s">시후·설아의 기록을 온라인에 저장해요. 모든 기기에서 같은 구글 계정으로 로그인하면 같은 기록이 보여요.</p>
+  <button class="btn w" id="loginBtn">구글로 로그인</button>
+  <p class="msg" id="lm" role="status"></p>
+</section>
+<div id="app" class="hide">
 <section id="v-scan">
   <div class="card">
     <div id="reader"></div>
@@ -63,6 +69,7 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
     <p class="s" id="bkInfo" style="margin:4px 0 10px"></p>
     <div class="row"><button class="btn o w" id="bkOut">백업 파일 저장</button><button class="btn o w" id="bkIn">백업 불러오기</button></div>
     <input type="file" id="bkFile" accept=".json" class="hide">
+    <div class="row" style="margin-top:12px;align-items:center"><span class="s" id="who" style="flex:1"></span><button class="btn o" id="out">로그아웃</button></div>
   </div>
 </section>
 
@@ -70,21 +77,24 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
   <div class="seg" id="sub"></div>
   <div id="pBody"></div>
 </section>
-</div>
+</div></div>
 
 <div id="detail" class="hide"><div class="wrap" id="dBody"></div></div>
 
-<nav>
+<nav id="nav" class="hide">
   <button data-v="scan" class="on">스캔</button><button data-v="siu">시후</button><button data-v="seola">설아</button>
 </nav>
 
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script>
+<script type="module">
+import{initializeApp}from'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import{getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut}from'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import{initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,setDoc,deleteDoc,onSnapshot,writeBatch}from'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+const firebaseConfig={apiKey:"AIzaSyAcf_6V7QY2aLrqCxzjfNWm0Njis7OsKD8",authDomain:"book-cde26.firebaseapp.com",projectId:"book-cde26",storageBucket:"book-cde26.firebasestorage.app",messagingSenderId:"252660763348",appId:"1:252660763348:web:48412426f9ba35e6868941"};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const N={siu:'시후',seola:'설아'},ST={none:'안 읽음',reading:'읽는 중',done:'완독'};
-let B={};try{B=JSON.parse(localStorage.getItem('bk2')||'{}')}catch(e){}
-const save=()=>{try{localStorage.setItem('bk2',JSON.stringify(B))}catch(e){alert('저장에 실패했어요. 브라우저 저장공간을 확인해 주세요.')}};
+let B={};
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const stars=n=>'★'.repeat(n||0)+'☆'.repeat(5-(n||0));
@@ -92,15 +102,44 @@ const mk=()=>({status:'none',rating:0,doneDate:'',review:''});
 const S=(b,p)=>Object.assign(mk(),(b.st||{})[p]);
 let cur=null,scanner=null,scanning=false,view='scan',sub='reading',cy=new Date().getFullYear(),cm=new Date().getMonth();
 
-/* 저장 유지 요청 + 백업 */
-try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
-const bkInfo=()=>{let ok=true;try{localStorage.setItem('t','1');localStorage.removeItem('t')}catch(e){ok=false}
-  $('#bkInfo').textContent=ok?'저장된 책 '+Object.keys(B).length+'권 · 이 기기, 이 주소에만 저장돼요.':'이 브라우저는 저장이 막혀 있어요. 사생활 보호(시크릿) 모드인지 확인해 주세요.'};
-bkInfo();
+/* Firebase: 구글 로그인 + 온라인 저장 (오프라인 캐시 포함) */
+const app=initializeApp(firebaseConfig),auth=getAuth(app);
+const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+let uid=null,unsub=null,migrated=false;
+const clean=o=>JSON.parse(JSON.stringify(o));
+const bref=i=>doc(db,'users',uid,'books',i);
+const put=b=>setDoc(bref(b.isbn),clean(b)).catch(e=>alert('온라인 저장에 실패했어요: '+e.code));
+const del=i=>deleteDoc(bref(i)).catch(e=>alert('삭제에 실패했어요: '+e.code));
+async function putMany(a){for(let i=0;i<a.length;i+=400){const w=writeBatch(db);a.slice(i,i+400).forEach(b=>w.set(bref(b.isbn),clean(b)));await w.commit()}}
+const bkInfo=()=>{$('#bkInfo').textContent='저장된 책 '+Object.keys(B).length+'권 · 온라인에 저장돼요.'};
+const ui=on=>{$('#login').classList.toggle('hide',on);$('#app').classList.toggle('hide',!on);$('#nav').classList.toggle('hide',!on);$('#detail').classList.add('hide');if(on)show('scan')};
+$('#loginBtn').onclick=async()=>{const m=$('#lm');m.textContent='';m.classList.remove('e');
+  try{await signInWithPopup(auth,new GoogleAuthProvider())}catch(e){m.classList.add('e');m.textContent='로그인에 실패했어요 ('+(e.code||'')+'). 팝업 차단이나 Firebase 승인된 도메인 설정을 확인해 주세요.'}};
+$('#out').onclick=()=>{if(confirm('로그아웃할까요?'))signOut(auth)};
+function offerMigrate(){
+  if(migrated)return;migrated=true;
+  let L={};try{L=JSON.parse(localStorage.getItem('bk2')||'{}')}catch(e){}
+  const k=Object.keys(L).filter(i=>!B[i]);
+  if(k.length&&confirm('이 기기에 저장돼 있던 책 '+k.length+'권을 온라인으로 옮길까요?'))
+    putMany(k.map(i=>L[i])).then(()=>{try{localStorage.setItem('bk2_moved',localStorage.getItem('bk2'));localStorage.removeItem('bk2')}catch(e){}}).catch(e=>alert('옮기기에 실패했어요: '+e.code));
+}
+onAuthStateChanged(auth,u=>{
+  if(unsub){unsub();unsub=null}
+  if(!u){uid=null;B={};migrated=false;ui(false);return}
+  uid=u.uid;$('#who').textContent=u.email;ui(true);
+  unsub=onSnapshot(collection(db,'users',uid,'books'),snap=>{
+    B={};snap.forEach(d=>{B[d.id]=d.data()});bkInfo();if(view!=='scan')pv();
+    if(!snap.metadata.fromCache)offerMigrate();
+  },err=>say('온라인 기록을 읽지 못했어요 ('+err.code+'). Firestore 보안 규칙 설정을 확인해 주세요.',1));
+});
+
+/* 백업 */
 $('#bkOut').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(B,null,1)],{type:'application/json'}));a.download='jamsuni-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove()};
 $('#bkIn').onclick=()=>$('#bkFile').click();
 $('#bkFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;
-  try{const d=JSON.parse(await f.text());if(!d||typeof d!=='object'||Array.isArray(d))throw 0;B=Object.assign(B,d);save();bkInfo();alert('불러왔어요.')}catch(x){alert('올바른 백업 파일이 아니에요.')}e.target.value=''};
+  try{const d=JSON.parse(await f.text());if(!d||typeof d!=='object'||Array.isArray(d))throw 0;
+    const a=Object.values(d).filter(b=>b&&b.isbn&&b.title);if(!a.length)throw 0;
+    Object.assign(B,d);await putMany(a);bkInfo();alert(a.length+'권을 불러왔어요.')}catch(x){alert('올바른 백업 파일이 아니에요.')}e.target.value=''};
 
 /* 화면 전환 */
 function show(v){
@@ -184,9 +223,9 @@ function draw(){
   document.querySelectorAll('.star-in button').forEach(x=>x.onclick=()=>{grab();cur.st[x.closest('.card').dataset.p].rating=+x.dataset.n;draw()});
   $('#sv').onclick=()=>{grab();
     if(!cur.title.trim()){$('#dm').textContent='책 이름을 입력해 주세요.';$('#dm').classList.add('e');return}
-    delete cur.isNew;B[cur.isbn]=cur;save();$('#detail').classList.add('hide');
+    delete cur.isNew;B[cur.isbn]=cur;put(cur);$('#detail').classList.add('hide');
     if(view==='scan'){say('저장했어요.');bkInfo()}else pv()};
-  const rm=$('#rm');if(rm)rm.onclick=()=>{if(confirm('이 책을 삭제할까요? (시후·설아 기록이 모두 지워져요)')){delete B[cur.isbn];save();$('#detail').classList.add('hide');if(view!=='scan')pv()}};
+  const rm=$('#rm');if(rm)rm.onclick=()=>{if(confirm('이 책을 삭제할까요? (시후·설아 기록이 모두 지워져요)')){delete B[cur.isbn];del(cur.isbn);$('#detail').classList.add('hide');if(view!=='scan')pv()}};
 }
 function grab(){
   cur.title=$('#f-t').value;cur.author=$('#f-a').value;cur.pages=+$('#f-p').value||0;cur.ar=$('#f-ar').value;
