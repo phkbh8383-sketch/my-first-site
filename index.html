@@ -53,6 +53,10 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 .bar{width:100%;background:var(--g);border-radius:4px 4px 0 0;min-height:2px;opacity:.85}
 .bar.cur{background:var(--star);opacity:1}
 .ml{display:grid;grid-template-columns:repeat(12,1fr);gap:4px;text-align:center;font-size:11px;color:var(--sub);margin-top:4px}
+.phead{display:flex;gap:12px;margin-bottom:14px}
+.pimg{flex:0 0 44%;aspect-ratio:3/4;border-radius:14px;background:#e3eae4 center/cover no-repeat;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;color:var(--sub);font-size:14px;cursor:pointer}
+.seg.col{flex:1;flex-direction:column;margin:0}
+.seg.col button{flex:1;font-size:17px}
 #hero{margin-bottom:14px}
 #hero img{display:block;width:100%;height:48vh;max-height:480px;min-height:260px;object-fit:cover;object-position:center 40%;border-radius:16px;border:1px solid var(--line)}
 </style></head><body>
@@ -83,7 +87,11 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 </section>
 
 <section id="v-p" class="hide">
-  <div class="seg" id="sub"></div>
+  <div class="phead">
+    <div class="pimg" id="pimg" role="button" tabindex="0" aria-label="사진 바꾸기"></div>
+    <div class="seg col" id="sub"></div>
+  </div>
+  <input type="file" id="pfile" accept="image/*" class="hide">
   <div id="pBody"></div>
 </section>
 </div></div>
@@ -103,18 +111,18 @@ const firebaseConfig={apiKey:"AIzaSyAcf_6V7QY2aLrqCxzjfNWm0Njis7OsKD8",authDomai
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const N={siu:'시후',seola:'설아'},ST={none:'안 읽음',reading:'읽는 중',done:'완독'};
-let B={};
+let B={},PH={};
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const stars=n=>'★'.repeat(n||0)+'☆'.repeat(5-(n||0));
 const mk=()=>({status:'none',rating:0,doneDate:'',review:''});
 const S=(b,p)=>Object.assign(mk(),(b.st||{})[p]);
-let cur=null,scanner=null,scanning=false,view='scan',sub='reading',cy=new Date().getFullYear(),cm=new Date().getMonth();
+let cur=null,scanner=null,scanning=false,view='scan',sub='reading',cy=new Date().getFullYear(),gy=cy,cm=new Date().getMonth();
 
 /* Firebase: 구글 로그인 + 온라인 저장 (오프라인 캐시 포함) */
 const app=initializeApp(firebaseConfig),auth=getAuth(app);
 const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
-let uid=null,unsub=null,migrated=false;
+let uid=null,unsub=null,unsubP=null,migrated=false;
 const clean=o=>JSON.parse(JSON.stringify(o));
 const bref=i=>doc(db,'users',uid,'books',i);
 const put=b=>setDoc(bref(b.isbn),clean(b)).catch(e=>alert('온라인 저장에 실패했어요: '+e.code));
@@ -133,14 +141,31 @@ function offerMigrate(){
     putMany(k.map(i=>L[i])).then(()=>{try{localStorage.setItem('bk2_moved',localStorage.getItem('bk2'));localStorage.removeItem('bk2')}catch(e){}}).catch(e=>alert('옮기기에 실패했어요: '+e.code));
 }
 onAuthStateChanged(auth,u=>{
-  if(unsub){unsub();unsub=null}
-  if(!u){uid=null;B={};migrated=false;ui(false);return}
+  if(unsub){unsub();unsub=null}if(unsubP){unsubP();unsubP=null}
+  if(!u){uid=null;B={};PH={};migrated=false;ui(false);return}
   uid=u.uid;$('#who').textContent=u.email;ui(true);
+  unsubP=onSnapshot(doc(db,'users',uid,'meta','photos'),d=>{PH=d.exists()?d.data():{};if(view!=='scan')pv()});
   unsub=onSnapshot(collection(db,'users',uid,'books'),snap=>{
     B={};snap.forEach(d=>{B[d.id]=d.data()});bkInfo();if(view!=='scan')pv();
     if(!snap.metadata.fromCache)offerMigrate();
   },err=>say('온라인 기록을 읽지 못했어요 ('+err.code+'). Firestore 보안 규칙 설정을 확인해 주세요.',1));
 });
+
+/* 시후·설아 사진: 줄여서 온라인(내 계정)에만 저장 */
+$('#pimg').onclick=()=>$('#pfile').click();
+$('#pimg').onkeydown=e=>{if(e.key==='Enter')$('#pfile').click()};
+$('#pfile').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const who=view;
+  try{
+    const im=new Image();im.src=URL.createObjectURL(f);await im.decode();
+    const w=360,h=Math.round(im.naturalHeight*w/im.naturalWidth),c=document.createElement('canvas');
+    c.width=w;c.height=h;c.getContext('2d').drawImage(im,0,0,w,h);
+    const uri=c.toDataURL('image/jpeg',.82);
+    PH[who]=uri;pv();
+    setDoc(doc(db,'users',uid,'meta','photos'),{[who]:uri},{merge:true}).catch(x=>alert('사진 저장에 실패했어요: '+x.code));
+  }catch(x){alert('사진을 불러오지 못했어요. 다른 사진으로 해 보세요.')}
+};
 
 /* 백업 */
 $('#bkOut').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(B,null,1)],{type:'application/json'}));a.download='jamsuni-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove()};
@@ -245,6 +270,7 @@ function grab(){
 const mine=(p,st)=>Object.values(B).filter(b=>S(b,p).status===st);
 function pv(){
   const p=view,c={reading:mine(p,'reading').length,done:mine(p,'done').length};
+  const ph=PH[p],pi=$('#pimg');pi.style.backgroundImage=ph?'url("'+ph+'")':'none';pi.textContent=ph?'':N[p]+' 사진 추가\n(눌러서 선택)';pi.style.whiteSpace='pre-line';
   $('#sub').innerHTML=[['reading','읽는 중 '+c.reading],['done','완독 '+c.done],['stat','통계']].map(([k,t])=>`<button data-k="${k}" class="${sub===k?'on':''}">${t}</button>`).join('');
   document.querySelectorAll('#sub button').forEach(x=>x.onclick=()=>{sub=x.dataset.k;pv()});
   if(sub==='stat')return stat(p);
@@ -259,14 +285,14 @@ function bind(el){document.querySelectorAll(el+' .item').forEach(x=>{const f=()=
 
 /* 연간 월별 그래프 */
 function chart(p){
-  const bk=mine(p,'done').filter(b=>S(b,p).doneDate.startsWith(cy+'-'));
+  const bk=mine(p,'done').filter(b=>S(b,p).doneDate.startsWith(gy+'-'));
   const cnt=Array(12).fill(0),pg=Array(12).fill(0);
   bk.forEach(b=>{const m=+S(b,p).doneDate.slice(5,7)-1;if(m>=0&&m<12){cnt[m]++;pg[m]+=b.pages||0}});
   const f=n=>n?(n>=1000?(n/1000).toFixed(1)+'k':n):'';
   const draw=(a,t)=>{const mx=Math.max(1,...a);return`<div class="card"><b>${t}</b>
-    <div class="chart" style="margin-top:10px">${a.map((v,i)=>`<div class="col"><span class="v">${f(v)}</span><div class="bar${i===cm?' cur':''}" style="height:${Math.round(v/mx*84)}px"></div></div>`).join('')}</div>
+    <div class="chart" style="margin-top:10px">${a.map((v,i)=>`<div class="col"><span class="v">${f(v)}</span><div class="bar${i===cm&&gy===cy?' cur':''}" style="height:${Math.round(v/mx*84)}px"></div></div>`).join('')}</div>
     <div class="ml">${a.map((_,i)=>i+1).join('</span><span>').replace(/^/,'<span>').replace(/$/,'</span>')}</div></div>`};
-  return`<div class="sum" style="margin-top:16px">${cy}년 ${N[p]} · ${bk.length}권 · 총 ${pg.reduce((a,b)=>a+b,0).toLocaleString()}쪽</div>`+draw(cnt,'월별 읽은 권수')+draw(pg,'월별 읽은 페이지');
+  return`<div class="cal-h" style="margin-top:18px"><button id="gprev" aria-label="이전 해">‹</button><b>${gy}년</b><button id="gnext" aria-label="다음 해">›</button></div><div class="sum">${N[p]} · ${bk.length}권 · 총 ${pg.reduce((a,b)=>a+b,0).toLocaleString()}쪽</div>`+draw(cnt,'월별 읽은 권수')+draw(pg,'월별 읽은 페이지');
 }
 
 /* 통계(월간 달력) */
@@ -284,6 +310,7 @@ function stat(p){
   <div class="card" style="margin-top:12px">${books.map(b=>{const s=S(b,p);return`<div class="item" data-i="${b.isbn}"><div><div class="t">${esc(b.title)}</div><div class="s">${esc(s.doneDate.slice(5).replace('-','/'))} · ${b.pages||0}쪽 · <span class="stars">${stars(s.rating)}</span></div></div></div>`}).join('')||'<p class="s">이 달에 완독한 책이 없어요.</p>'}</div>${chart(p)}`;
   $('#prev').onclick=()=>{cm--;if(cm<0){cm=11;cy--}pv()};
   $('#next').onclick=()=>{cm++;if(cm>11){cm=0;cy++}pv()};
+  $('#gprev').onclick=()=>{gy--;pv()};$('#gnext').onclick=()=>{gy++;pv()};
   bind('#pBody');
 }
 </script></body></html>
