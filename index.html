@@ -78,6 +78,11 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
     <p class="msg" id="msg" role="status"></p>
   </div>
   <p class="s">같은 책을 다시 찍으면 저장된 정보가 열려요.</p>
+  <div class="card"><b>카카오 책 검색 키</b>
+    <p class="s" style="margin:4px 0 10px">한국 책 검색이 훨씬 잘 돼요. 키는 내 계정에만 저장돼요.</p>
+    <div class="row"><input id="kk" type="password" placeholder="REST API 키" autocomplete="off"><button class="btn o" id="kkSave">저장</button></div>
+    <p class="msg" id="kkm"></p>
+  </div>
   <div class="card"><b>백업</b>
     <p class="s" id="bkInfo" style="margin:4px 0 10px"></p>
     <div class="row"><button class="btn o w" id="bkOut">백업 파일 저장</button><button class="btn o w" id="bkIn">백업 불러오기</button></div>
@@ -111,7 +116,7 @@ const firebaseConfig={apiKey:"AIzaSyAcf_6V7QY2aLrqCxzjfNWm0Njis7OsKD8",authDomai
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const N={siu:'시후',seola:'설아'},ST={none:'안 읽음',reading:'읽는 중',done:'완독'};
-let B={},PH={};
+let B={},PH={},KEY='';
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const stars=n=>'★'.repeat(n||0)+'☆'.repeat(5-(n||0));
@@ -142,9 +147,11 @@ function offerMigrate(){
 }
 onAuthStateChanged(auth,u=>{
   if(unsub){unsub();unsub=null}if(unsubP){unsubP();unsubP=null}
-  if(!u){uid=null;B={};PH={};migrated=false;ui(false);return}
+  if(!u){uid=null;B={};PH={};KEY='';migrated=false;ui(false);return}
   uid=u.uid;$('#who').textContent=u.email;ui(true);
-  unsubP=onSnapshot(doc(db,'users',uid,'meta','photos'),d=>{PH=d.exists()?d.data():{};if(view!=='scan')pv()});
+  const u1=onSnapshot(doc(db,'users',uid,'meta','photos'),d=>{PH=d.exists()?d.data():{};if(view!=='scan')pv()}),
+    u2=onSnapshot(doc(db,'users',uid,'meta','settings'),d=>{KEY=(d.exists()&&d.data().kakaoKey)||'';$('#kk').value=KEY});
+  unsubP=()=>{u1();u2()};
   unsub=onSnapshot(collection(db,'users',uid,'books'),snap=>{
     B={};snap.forEach(d=>{B[d.id]=d.data()});bkInfo();if(view!=='scan')pv();
     if(!snap.metadata.fromCache)offerMigrate();
@@ -166,6 +173,11 @@ $('#pfile').onchange=async e=>{
     setDoc(doc(db,'users',uid,'meta','photos'),{[who]:uri},{merge:true}).catch(x=>alert('사진 저장에 실패했어요: '+x.code));
   }catch(x){alert('사진을 불러오지 못했어요. 다른 사진으로 해 보세요.')}
 };
+
+/* 카카오 키 저장 */
+$('#kkSave').onclick=()=>{const k=$('#kk').value.trim().replace(/^KakaoAK\s*/i,'');KEY=k;
+  setDoc(doc(db,'users',uid,'meta','settings'),{kakaoKey:k},{merge:true})
+   .then(()=>{$('#kkm').textContent='저장했어요.'}).catch(x=>{$('#kkm').textContent='저장에 실패했어요: '+x.code})};
 
 /* 백업 */
 $('#bkOut').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(B,null,1)],{type:'application/json'}));a.download='jamsuni-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove()};
@@ -212,6 +224,12 @@ $('#isbn').onkeydown=e=>{if(e.key==='Enter')lookup($('#isbn').value)};
 /* 조회 */
 async function fj(u){const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
   try{const r=await fetch(u,{signal:c.signal});if(!r.ok)throw 0;return await r.json()}finally{clearTimeout(t)}}
+async function kk(i){
+  if(!KEY)return null;
+  const r=await fetch('https://dapi.kakao.com/v3/search/book?target=isbn&query='+i,{headers:{Authorization:'KakaoAK '+KEY}});
+  if(!r.ok)throw new Error(r.status);
+  const v=((await r.json()).documents||[])[0];if(!v)return null;
+  return{title:v.title,author:(v.authors||[]).join(', '),pages:0,cover:(v.thumbnail||'').replace('http:','https:')}}
 async function gb(i){const d=await fj('https://www.googleapis.com/books/v1/volumes?q=isbn:'+i);const v=d.items&&d.items[0]&&d.items[0].volumeInfo;if(!v)return null;
   return{title:v.title+(v.subtitle?': '+v.subtitle:''),author:(v.authors||[]).join(', '),pages:v.pageCount||0,cover:((v.imageLinks||{}).thumbnail||'').replace('http:','https:')}}
 async function ol(i){const d=await fj('https://openlibrary.org/api/books?bibkeys=ISBN:'+i+'&format=json&jscmd=data');const v=d['ISBN:'+i];if(!v)return null;
@@ -220,9 +238,9 @@ async function lookup(raw){
   const i=norm(raw);
   if(!/^\d{13}$/.test(i)||!ck(i)){say('ISBN이 올바르지 않아요. 13자리를 확인해 주세요.',1);return}
   if(B[i]){say('이미 저장된 책이에요.');detail(B[i]);return}
-  say('책 정보를 찾는 중…');let info=null;
-  for(const f of[gb,ol]){try{const r=await f(i);if(r&&r.title){if(!info)info=r;else{info.pages=info.pages||r.pages;info.cover=info.cover||r.cover}if(info.pages&&info.cover)break}}catch(e){}}
-  say(info?'조회 완료':'정보를 찾지 못했어요. 직접 입력해 저장할 수 있어요.',!info);
+  say('책 정보를 찾는 중…');let info=null,kf=0;
+  for(const f of[kk,gb,ol]){try{const r=await f(i);if(r&&r.title){if(!info)info=r;else{info.pages=info.pages||r.pages;info.cover=info.cover||r.cover}if(info.pages&&info.cover)break}}catch(e){if(f===kk)kf=1}}
+  say((info?'조회 완료':'정보를 찾지 못했어요. 직접 입력해 저장할 수 있어요.')+(kf?' (카카오 연결 실패: 키를 확인해 주세요)':!KEY?' (카카오 키를 넣으면 한국 책이 더 잘 나와요)':''),!info);
   detail(Object.assign({isbn:i,title:'',author:'',pages:0,cover:'',ar:'',st:{siu:mk(),seola:mk()},isNew:true},info||{}));
 }
 
