@@ -59,6 +59,11 @@ label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
     <p class="msg" id="msg" role="status"></p>
   </div>
   <p class="s">같은 책을 다시 찍으면 저장된 정보가 열려요.</p>
+  <div class="card"><b>백업</b>
+    <p class="s" id="bkInfo" style="margin:4px 0 10px"></p>
+    <div class="row"><button class="btn o w" id="bkOut">백업 파일 저장</button><button class="btn o w" id="bkIn">백업 불러오기</button></div>
+    <input type="file" id="bkFile" accept=".json" class="hide">
+  </div>
 </section>
 
 <section id="v-p" class="hide">
@@ -86,6 +91,16 @@ const stars=n=>'★'.repeat(n||0)+'☆'.repeat(5-(n||0));
 const mk=()=>({status:'none',rating:0,doneDate:'',review:''});
 const S=(b,p)=>Object.assign(mk(),(b.st||{})[p]);
 let cur=null,scanner=null,scanning=false,view='scan',sub='reading',cy=new Date().getFullYear(),cm=new Date().getMonth();
+
+/* 저장 유지 요청 + 백업 */
+try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist()}catch(e){}
+const bkInfo=()=>{let ok=true;try{localStorage.setItem('t','1');localStorage.removeItem('t')}catch(e){ok=false}
+  $('#bkInfo').textContent=ok?'저장된 책 '+Object.keys(B).length+'권 · 이 기기, 이 주소에만 저장돼요.':'이 브라우저는 저장이 막혀 있어요. 사생활 보호(시크릿) 모드인지 확인해 주세요.'};
+bkInfo();
+$('#bkOut').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(B,null,1)],{type:'application/json'}));a.download='jamsuni-backup-'+today()+'.json';document.body.appendChild(a);a.click();a.remove()};
+$('#bkIn').onclick=()=>$('#bkFile').click();
+$('#bkFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  try{const d=JSON.parse(await f.text());if(!d||typeof d!=='object'||Array.isArray(d))throw 0;B=Object.assign(B,d);save();bkInfo();alert('불러왔어요.')}catch(x){alert('올바른 백업 파일이 아니에요.')}e.target.value=''};
 
 /* 화면 전환 */
 function show(v){
@@ -170,7 +185,7 @@ function draw(){
   $('#sv').onclick=()=>{grab();
     if(!cur.title.trim()){$('#dm').textContent='책 이름을 입력해 주세요.';$('#dm').classList.add('e');return}
     delete cur.isNew;B[cur.isbn]=cur;save();$('#detail').classList.add('hide');
-    if(view==='scan')say('저장했어요.');else pv()};
+    if(view==='scan'){say('저장했어요.');bkInfo()}else pv()};
   const rm=$('#rm');if(rm)rm.onclick=()=>{if(confirm('이 책을 삭제할까요? (시후·설아 기록이 모두 지워져요)')){delete B[cur.isbn];save();$('#detail').classList.add('hide');if(view!=='scan')pv()}};
 }
 function grab(){
